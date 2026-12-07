@@ -4,8 +4,8 @@ root = Path(__file__).resolve().parent
 source = root / 'src'
 template = (source / 'template.html').read_text(encoding='utf-8')
 replacements = {
-    '/* APP_CSS */': (source / 'style.css').read_text(encoding='utf-8'),
-    '/* APP_JS */': (source / 'app.js').read_text(encoding='utf-8'),
+    '/* APP_CSS */': '\n'.join((source / name).read_text(encoding='utf-8') for name in ('style.css', 'mock.css')),
+    '/* APP_JS */': '\n'.join((source / name).read_text(encoding='utf-8') for name in ('review.js', 'comprehensive.js', 'mock.js', 'app.js')),
     '/* APP_DATA */': (source / 'bank.json').read_text(encoding='utf-8').replace('<', '\\u003c'),
 }
 for marker, value in replacements.items():

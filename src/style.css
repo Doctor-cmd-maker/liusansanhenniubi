@@ -86,6 +86,20 @@ nav {display:grid;gap:5px}
 .panel {padding:clamp(16px,3vw,29px)}
 .panel + .panel {margin-top:14px}
 .resume {display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:14px}
+.paused-list .resume {margin:0;padding:10px 0;border-top:1px solid var(--line)}
+.paused-list .resume:last-child {padding-bottom:0}
+.comprehensive-panel {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#eef4e6}
+.comprehensive-panel p {color:var(--muted);font-size:.87rem;margin-top:5px}
+.review-actions {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.practice-settings {display:flex;gap:13px 16px;align-items:flex-end;flex-wrap:wrap}
+.practice-settings > label:not(.switch) {display:grid;gap:4px;min-width:112px;font-size:.82rem;color:var(--muted);font-weight:700}
+.practice-settings select {min-height:42px;border:1px solid #cbd6c7;background:var(--card);border-radius:8px;padding:5px 9px;color:var(--ink);font-weight:650}
+.practice-settings .switch {min-height:42px}
+.practice-chapters {margin:14px 0 0;border:1px solid var(--line);border-radius:8px;min-width:0;padding:8px 12px 11px}
+.practice-chapters legend {color:var(--muted);font-size:.83rem;padding:0 6px}
+.practice-chapters > div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 11px}
+.practice-chapters .switch {font-size:.81rem;min-height:32px}
+.practice-message {margin-bottom:11px}
 .filters {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 15px}
 .pill {background:var(--card);border:1px solid var(--line);min-height:38px;border-radius:7px;padding:5px 12px;font-size:.84rem}
 .pill:hover {border-color:#7e9b79}
@@ -169,7 +183,7 @@ textarea.writing {min-height:120px;resize:vertical}
   .mobile-brand strong {font-size:.83rem}
   .version select {font-size:.81rem;min-height:36px;padding:4px 8px}
   #main {padding:16px 13px calc(82px + env(safe-area-inset-bottom))}
-  .mobile-nav {display:grid;position:fixed;z-index:5;inset:auto 0 0;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px 8px calc(6px + env(safe-area-inset-bottom));background:var(--deep)}
+  .mobile-nav {display:grid;position:fixed;z-index:5;inset:auto 0 0;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:5px 8px calc(6px + env(safe-area-inset-bottom));background:var(--deep)}
   .mobile-nav .nav-btn {padding:4px;display:grid;place-items:center;gap:0;text-align:center;font-size:.72rem;line-height:1.2;min-height:46px;position:relative}
   .mobile-nav .nav-btn b {position:absolute;right:max(4px,calc(50% - 29px));top:4px}
   .hero {min-height:235px;padding:24px 16px;border-radius:12px}
@@ -190,6 +204,8 @@ textarea.writing {min-height:120px;resize:vertical}
   .tiles {gap:7px}
   .panel {border-radius:9px}
   .page-head {margin-bottom:16px}
+  .practice-chapters > div {grid-template-columns:1fr}
+  .practice-bar .btn {font-size:.78rem;padding-inline:9px}
 }
 @media(max-width:355px) {
   .chapter-grid {grid-template-columns:1fr}
