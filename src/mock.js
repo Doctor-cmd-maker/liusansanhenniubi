@@ -7,11 +7,21 @@ const BankMock = (() => {
     {type:'calc', title:'计算题', points:30}
   ];
   const fixedSections = sections.slice(0, -1);
+  const spotModes = {
+    choice:{title:'选择题抽查', types:['single','multi'], description:'10 道单选 · 5 道多选 · 30 分'},
+    term:{title:'名词填答抽查', types:['term'], description:'10 道名词填答 · 20 分'},
+    mixed:{title:'混合抽查', types:['term','single','multi'], description:'10 道名词填答 · 10 道单选 · 5 道多选 · 50 分'}
+  };
+  const isSpot = () => view === 'spot';
+  const isExamView = () => view === 'mock' || isSpot();
+  const storageGroup = () => isSpot() ? 'spotExams' : 'exams';
+  const pageKey = () => `${view}:${saved.version}`;
   const isManual = item => item.type === 'short' || item.type === 'calc';
   const weight = q => q.chapter >= 2 && q.chapter <= 5 ? 2 : 1;
   const sourcePoints = q => Number(q.promptHtml.match(/^<p>\s*(?:\d+\s*[.．、]\s*)?[（(]\s*(\d+)\s*分[）)]/)?.[1] ?? 0);
   let confirmation = null;
-  let failedVersion = '';
+  let spotSetup = null;
+  let failedPage = '';
 
   function takeWeighted(choices, score) {
     let draw = Math.random() * choices.reduce((sum, choice) => sum + score(choice), 0);
@@ -53,24 +63,44 @@ const BankMock = (() => {
     });
   }
 
-  function makePaper() {
+  function draw(choices, count, score=() => 1) {
+    return Array.from({length:count}, () => takeWeighted(choices, score));
+  }
+
+  function spotQuestions(candidates, count, prioritize) {
+    if (!prioritize) return draw(candidates, count);
+    const isMistake = question => saved.history[question.id]?.wrong === true;
+    const mistakes = candidates.filter(isMistake);
+    const picked = draw(mistakes, Math.min(mistakes.length, count));
+    const others = draw(candidates.filter(question => !isMistake(question)), count - picked.length);
+    return draw([...picked, ...others], count);
+  }
+
+  function blankPaper(items) {
+    return {items, index:0, responses:{}, selfScores:{}, submitted:false};
+  }
+
+  function makePaper(mode, prioritize) {
+    const spot = isSpot();
     const questions = [...new Map(pool().map(q => [q.id, q])).values()];
+    const groups = spot ? fixedSections.filter(section => spotModes[mode].types.includes(section.type)) : fixedSections;
     const items = [];
-    for (const section of fixedSections) {
+    for (const section of groups) {
       const candidates = questions.filter(q => q.type === section.type);
       if (candidates.length < section.count) return null;
-      for (let i = 0; i < section.count; i++) {
-        const q = takeWeighted(candidates, weight);
+      const selected = spot ? spotQuestions(candidates, section.count, prioritize) : draw(candidates, section.count, weight);
+      for (const q of selected) {
         items.push({id:q.id, type:q.type, points:section.points / section.count});
       }
     }
+    if (spot) return {...blankPaper(items), mode, prioritize};
     const calculations = calculationItems(questions.filter(q => q.type === 'calc'));
     if (!calculations.length) return null;
-    return {items:[...items, ...calculations], index:0, responses:{}, selfScores:{}, submitted:false};
+    return blankPaper([...items, ...calculations]);
   }
 
   function current() {
-    const exam = saved.exams?.[saved.version];
+    const exam = saved[storageGroup()]?.[saved.version];
     if (exam?.items?.length && byId.has(exam.items[exam.index]?.id)) return exam;
   }
 
@@ -91,6 +121,12 @@ const BankMock = (() => {
     const q = byId.get(item.id);
     if (q.type === 'term') return [q.answer, ...(q.aliases ?? [])].some(value => normal(value) === normal(response));
     return Array.isArray(response) && q.answer.length === response.length && q.answer.every(key => response.includes(key));
+  }
+
+  function spotStatus(exam, item) {
+    const response = exam.responses[item.id];
+    if (!answered(response)) return 'blank';
+    return correct(item, response) ? 'correct' : 'wrong';
   }
 
   function scores(exam) {
@@ -126,6 +162,23 @@ const BankMock = (() => {
     </section>`;
   }
 
+  function displaySpotScores(exam) {
+    const result = scores(exam);
+    const max = exam.items.reduce((total, item) => total + item.points, 0);
+    const blank = exam.items.length - countAnswered(exam);
+    const wrong = exam.items.filter(item => spotStatus(exam, item) === 'wrong').length;
+    return `<section class="mock-results spot-results" aria-label="抽查成绩">
+      <div class="mock-score"><span>抽查得分</span><div><strong id="spot-score">${result.total}</strong> / ${max}</div></div>
+      <div class="mock-score"><span>答错</span><div><strong id="spot-wrong-count">${wrong}</strong> 题</div></div>
+      <div class="mock-score"><span>未作答</span><div><strong id="spot-blank-count">${blank}</strong> 题</div></div>
+      <div class="spot-result-actions">
+        ${wrong ? action('查看错题', 'review-errors', 'primary') : ''}
+        ${blank ? action('查看未答题', 'review-blanks') : ''}
+        ${action('重做本卷', 'retake')}
+      </div>
+    </section>`;
+  }
+
   function statusText(exam) {
     return `已作答 ${countAnswered(exam)} / ${exam.items.length} 题`;
   }
@@ -145,18 +198,22 @@ const BankMock = (() => {
     return `<aside class="panel mock-index" aria-label="答题卡">
       <div class="mock-index-head"><h2>答题卡</h2><small id="mock-progress" role="status">${statusText(exam)}</small></div>
       ${sections.map(section => {
-        const count = exam.items.filter(item => item.type === section.type).length;
+        const items = exam.items.filter(item => item.type === section.type);
+        if (!items.length) return '';
+        const points = items.reduce((total, item) => total + item.points, 0);
         const startAt = offset;
-        offset += count;
-        const buttons = Array.from({length:count}, (_, i) => {
+        offset += items.length;
+        const buttons = items.map((item, i) => {
           const index = startAt + i;
-          const item = exam.items[index];
           const done = answered(exam.responses[item.id]);
           const active = exam.index === index ? 'aria-current="step"' : '';
+          const state = isSpot() && exam.submitted ? spotStatus(exam, item) : '';
+          const status = state ? {wrong:'答错',blank:'未作答',correct:'答对'}[state] : done ? '已作答' : '未作答';
+          const mark = state ? `<span aria-hidden="true">${{wrong:'×',blank:'–',correct:'✓'}[state]}</span>` : '';
           return `<button type="button" class="mock-jump${done ? ' is-answered' : ''}" data-exam-index="${index}" ${active}
-            aria-label="第 ${index + 1} 题，${done ? '已作答' : '未作答'}">${index + 1}</button>`;
+            ${state ? `data-answer-status="${state}"` : ''} aria-label="第 ${index + 1} 题，${status}">${index + 1}${mark}</button>`;
         }).join('');
-        return `<div class="mock-index-section"><p>${section.title} <small>${section.points} 分</small></p><div class="mock-jumps">${buttons}</div></div>`;
+        return `<div class="mock-index-section"><p>${section.title} <small>${points} 分</small></p><div class="mock-jumps">${buttons}</div></div>`;
       }).join('')}
     </aside>`;
   }
@@ -202,24 +259,34 @@ const BankMock = (() => {
       selfGrade = `<div class="mock-grade"><label for="mock-self-score">本题自评</label>
         <select id="mock-self-score"><option value="">待自评</option>${options}</select><small>满分 ${item.points} 分</small></div>`;
     }
+    const state = isSpot() ? spotStatus(exam, item) : '';
+    const status = state ? `${{wrong:'答错',blank:'未作答',correct:'答对'}[state]} · ` : '';
     return `<section class="answer ${classes}" aria-label="参考答案">
-      <h3>${manual ? '参考答案' : `${right ? item.points : 0} / ${item.points} 分`}</h3>
+      <h3>${manual ? '参考答案' : `${status}${right ? item.points : 0} / ${item.points} 分`}</h3>
       ${answerContents(q)}${selfGrade}
     </section>`;
   }
 
   function confirmationPanel(exam) {
     if (confirmation?.exam !== exam) return '';
-    const submit = confirmation.kind === 'turn-in';
+    const kind = confirmation.kind;
+    const submit = kind === 'turn-in';
     const missing = exam.items.length - countAnswered(exam);
-    const title = submit ? '确认交卷' : '确认重新组卷';
+    const title = submit ? '确认交卷' : kind === 'retake' ? '确认重做' : isSpot() ? '选择新一轮' : '确认重新组卷';
     const description = submit
       ? `${missing ? `还有 ${missing} 题未作答。` : '所有题目都已作答。'}交卷后查看答案和得分。`
-      : '将用新卷替换本卷的题目和作答记录。';
+      : {
+          retake:'将保留本卷题目，并清空作答和成绩。',
+          restart:isSpot() ? '选择题型并开始后，新一轮会替换这份抽查。' : '将用新卷替换本卷的题目和作答记录。'
+        }[kind];
     return `<section class="mock-confirm" id="mock-confirmation" tabindex="-1" aria-labelledby="mock-confirm-title">
       <h3 id="mock-confirm-title">${title}</h3><p>${description}</p>
-      <div class="actions">${action(title, submit ? 'confirm-turn-in' : 'confirm-restart', 'primary')}${action('取消', 'cancel')}</div>
+      <div class="actions">${action(title, `confirm-${kind}`, 'primary')}${action('取消', 'cancel')}</div>
     </section>`;
+  }
+
+  function nextWrongIndex(exam) {
+    return exam.items.findIndex((item, index) => index > exam.index && spotStatus(exam, item) === 'wrong');
   }
 
   function paperPanel(exam) {
@@ -235,6 +302,7 @@ const BankMock = (() => {
       <div class="mock-paper-footer">
         <div class="mock-step">${previous}${next}</div>
         ${exam.submitted ? '' : action('交卷', 'turn-in', 'primary')}
+        ${isSpot() && exam.submitted && nextWrongIndex(exam) !== -1 ? action('下一道错题', 'next-error', 'primary') : ''}
       </div>
       ${confirmationPanel(exam)}
     </article>`;
@@ -247,26 +315,46 @@ const BankMock = (() => {
         <dl>${sections.map(section => `<div><dt>${section.title}</dt><dd>${section.count ? `${section.count} 题 · ` : '2–3 题 · '}${section.points} 分</dd></div>`).join('')}</dl>
         <p>交卷后自动判定名词和选择题，简答和计算题对照参考答案自评。计算题优先保留原题分值，其余分值在组卷时分配。</p>
         <div class="actions">${action('开始模拟', 'start', 'primary')}</div>
-        ${failedVersion === saved.version ? '<p class="quiz-message" role="status">当前题库题目不足，无法组卷。</p>' : ''}
+        ${failedPage === pageKey() ? '<p class="quiz-message" role="status">当前题库题目不足，无法组卷。</p>' : ''}
+      </section>
+    </div>`;
+  }
+
+  function spotLanding(exam) {
+    const priority = exam?.prioritize ?? true;
+    return `<div class="mock-access">
+      ${pageHead('易错抽查', `${h(versions[saved.version])} · 整组交卷后查看得分和答案。`)}
+      <section class="panel mock-preview" aria-label="抽查设置">
+        <div class="spot-preferences"><label class="switch"><input type="checkbox" id="spot-prioritize" ${priority ? 'checked' : ''}>优先抽取错题</label>
+          <small>错题不足时，从同题型补足。</small></div>
+        <div class="spot-modes">${Object.entries(spotModes).map(([mode, settings]) => `
+          <button type="button" class="tile spot-mode" data-exam-action="start" data-spot-mode="${mode}">
+            <strong>${settings.title}</strong><small>${settings.description}</small><span class="arrow" aria-hidden="true">↗</span>
+          </button>`).join('')}</div>
+        ${exam ? `<div class="actions">${action('返回本卷', 'keep-paper')}</div>` : ''}
+        ${failedPage === pageKey() ? '<p class="quiz-message" role="status">当前题库题目不足，无法抽查。</p>' : ''}
       </section>
     </div>`;
   }
 
   function render({top=true, focus=''}={}) {
+    const spot = isSpot();
     const exam = current();
     if (confirmation?.exam !== exam) confirmation = null;
-    if (!exam) {
-      show(landing(), {top, animate:top});
-      return;
+    if (!exam || (spot && spotSetup === exam)) {
+      show(spot ? spotLanding(exam) : landing(), {top, animate:top});
+    } else {
+      const title = spot ? '易错抽查' : '100 分模拟卷';
+      const detail = spot ? `${spotModes[exam.mode].title} · ` : '';
+      show(`<section class="mock-exam${spot ? ' spot-exam' : ''}">
+        <div class="mock-heading">
+          ${pageHead(title, `${h(versions[saved.version])} · ${detail}${exam.items.length} 题`)}
+          ${action(spot ? '重新抽查' : '重新组卷', 'restart', 'outline')}
+        </div>
+        ${exam.submitted ? (spot ? displaySpotScores(exam) : displayScores(exam)) : ''}
+        <div class="mock-layout">${paperPanel(exam)}${indexPanel(exam)}</div>
+      </section>`, {top, animate:top});
     }
-    show(`<section class="mock-exam">
-      <div class="mock-heading">
-        ${pageHead('100 分模拟卷', `${h(versions[saved.version])} · ${exam.items.length} 题`)}
-        ${action('重新组卷', 'restart', 'outline')}
-      </div>
-      ${exam.submitted ? displayScores(exam) : ''}
-      <div class="mock-layout">${paperPanel(exam)}${indexPanel(exam)}</div>
-    </section>`, {top, animate:top});
     if (focus) {
       const field = document.querySelector(focus);
       field?.focus({preventScroll:true});
@@ -274,15 +362,49 @@ const BankMock = (() => {
     }
   }
 
-  function start() {
-    const exam = makePaper();
+  function storePaper(exam) {
+    const key = storageGroup();
+    saved[key] ??= {};
+    saved[key][saved.version] = exam;
+    save();
+  }
+
+  function start(mode) {
+    const spot = isSpot();
+    if (spot && !Object.hasOwn(spotModes, mode)) return;
+    const prioritize = spot && (document.querySelector('#spot-prioritize')?.checked ?? true);
+    const exam = makePaper(mode, prioritize);
     confirmation = null;
-    failedVersion = exam ? '' : saved.version;
+    failedPage = exam ? '' : pageKey();
     if (exam) {
-      saved.exams ??= {};
-      saved.exams[saved.version] = exam;
-      save();
+      spotSetup = null;
+      storePaper(exam);
     }
+    render({focus:'#mock-question-title'});
+  }
+
+  function submitPaper(exam) {
+    if (exam.submitted) return;
+    if (isSpot()) {
+      const now = Date.now();
+      const attempts = [];
+      for (const item of exam.items) {
+        const response = exam.responses[item.id];
+        if (!answered(response)) continue;
+        attempts.push([item.id, BankReview.update(saved.history[item.id], correct(item, response), now)]);
+      }
+      Object.assign(saved.history, Object.fromEntries(attempts));
+    }
+    exam.submitted = true;
+    exam.index = 0;
+    confirmation = null;
+    save();
+    render();
+  }
+
+  function retake(exam) {
+    confirmation = null;
+    storePaper({...blankPaper(exam.items), mode:exam.mode, prioritize:exam.prioritize});
     render({focus:'#mock-question-title'});
   }
 
@@ -295,17 +417,30 @@ const BankMock = (() => {
   }
 
   document.addEventListener('click', event => {
-    if (view !== 'mock') return;
+    if (!isExamView()) return;
     const button = event.target.closest('button');
     if (!button || button.disabled) return;
-    const {examAction, examIndex} = button.dataset;
+    const {examAction, examIndex, spotMode} = button.dataset;
     const exam = current();
-    if (examAction === 'start' && !exam) start();
+    if (examAction === 'start' && (!exam || (isSpot() && spotSetup === exam))) {
+      start(spotMode);
+      return;
+    }
     if (!exam) return;
+    if (examAction === 'keep-paper' && isSpot() && spotSetup === exam) {
+      spotSetup = null;
+      render({focus:'#mock-question-title'});
+      return;
+    }
     if (examIndex !== undefined) move(exam, Number(examIndex));
     if (examAction === 'previous') move(exam, exam.index - 1);
     if (examAction === 'next') move(exam, exam.index + 1);
-    if ((examAction === 'turn-in' && !exam.submitted) || examAction === 'restart') {
+    if (isSpot() && exam.submitted) {
+      if (examAction === 'review-errors') move(exam, exam.items.findIndex(item => spotStatus(exam, item) === 'wrong'));
+      if (examAction === 'review-blanks') move(exam, exam.items.findIndex(item => spotStatus(exam, item) === 'blank'));
+      if (examAction === 'next-error') move(exam, nextWrongIndex(exam));
+    }
+    if ((examAction === 'turn-in' && !exam.submitted) || examAction === 'restart' || (examAction === 'retake' && isSpot() && exam.submitted)) {
       confirmation = {exam, kind:examAction};
       render({top:false, focus:'#mock-confirmation'});
     }
@@ -314,18 +449,20 @@ const BankMock = (() => {
       confirmation = null;
       render({top:false, focus:`[data-exam-action="${kind}"]`});
     }
-    if (examAction === 'confirm-turn-in' && confirmation?.exam === exam && confirmation.kind === 'turn-in') {
-      exam.submitted = true;
-      exam.index = 0;
+    if (confirmation?.exam !== exam) return;
+    if (examAction === 'confirm-turn-in' && confirmation.kind === 'turn-in') submitPaper(exam);
+    if (examAction === 'confirm-retake' && confirmation.kind === 'retake') retake(exam);
+    if (examAction === 'confirm-restart' && confirmation.kind === 'restart') {
       confirmation = null;
-      save();
-      render();
+      if (isSpot()) {
+        spotSetup = exam;
+        render({focus:'[data-spot-mode]'});
+      } else start();
     }
-    if (examAction === 'confirm-restart' && confirmation?.exam === exam && confirmation.kind === 'restart') start();
   });
 
   document.addEventListener('input', event => {
-    if (view !== 'mock' || event.target.id !== 'mock-response') return;
+    if (!isExamView() || event.target.id !== 'mock-response') return;
     const exam = current();
     if (!exam || exam.submitted) return;
     exam.responses[exam.items[exam.index].id] = event.target.value;
@@ -334,7 +471,7 @@ const BankMock = (() => {
   });
 
   document.addEventListener('change', event => {
-    if (view !== 'mock') return;
+    if (!isExamView()) return;
     const exam = current();
     if (!exam) return;
     const field = event.target;

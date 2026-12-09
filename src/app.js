@@ -80,7 +80,7 @@ function pageHead(title, subtitle='') {
 }
 
 function updateNav() {
-  const active = view === 'chapter' ? 'chapters' : view === 'quiz' ? 'practice' : view;
+  const active = ({chapter:'chapters',quiz:'practice',spot:'practice'})[view] ?? view;
   const count = pool().filter(isWrong).length;
   const buttons = nav.map(([key, icon, text]) => {
     const status = key === active ? ' aria-current="page"' : '';
@@ -88,7 +88,8 @@ function updateNav() {
     return `<button class="nav-btn" data-go="${key}"${status}><span class="nav-icon" aria-hidden="true">${icon}</span><span>${text}</span>${counter}</button>`;
   }).join('');
   for (const id of ['desktop-nav','mobile-nav']) document.querySelector('#'+id).innerHTML = buttons;
-  document.querySelector('#breadcrumb').textContent = active === 'home' ? '复习概览' : nav.find(row => row[0] === active)?.[2] ?? '复习概览';
+  const title = view === 'spot' ? '易错抽查' : nav.find(row => row[0] === active)?.[2];
+  document.querySelector('#breadcrumb').textContent = active === 'home' ? '复习概览' : title;
   document.querySelector('#version').value = saved.version;
 }
 
@@ -137,7 +138,7 @@ function home() {
   show(`
     <section class="hero"><div><h1>商业银行经营学</h1>
       <p>期末复习 · ${versions[saved.version]} · ${questions.length} 道题</p>
-      <div class="hero-actions">${mainAction}${button('综合 20 题', 'data-action="draw-comprehensive" data-size="20"', 'inverse')}${button('模拟卷', 'data-go="mock"', 'inverse')}</div>
+      <div class="hero-actions">${mainAction}${button('易错抽查', 'data-go="spot"', 'inverse')}${button('综合 20 题', 'data-action="draw-comprehensive" data-size="20"', 'inverse')}${button('模拟卷', 'data-go="mock"', 'inverse')}</div>
     </div></section>
     <section class="status" aria-label="我的复习进度">
       ${stat('已做题目', seen)}${stat('未做题目', questions.length - seen)}${stat('今日待复测', due)}
@@ -168,6 +169,10 @@ function practice() {
   const chapterChoices = bank.chapters.map(ch=>`<label class="switch"><input name="practice-chapter" type="checkbox" value="${ch.id}" ${chapters.includes(ch.id) ? 'checked' : ''}>第 ${ch.id} 章　${h(ch.title)}</label>`).join('');
   show(`${pageHead('综合练习','每种题型的练习进度会分别保存。')}
     ${banner}
+    <section class="panel comprehensive-panel">
+      <div><h2>易错抽查</h2><p>选择题和名词填空可分开测或混合测，交卷后统一判分。</p></div>
+      ${button('开始抽查', 'data-go="spot"', 'primary')}
+    </section>
     <section class="panel comprehensive-panel">
       <div><h2>综合抽题</h2><p>每套覆盖 14 章和 5 种题型，第 2–5 章多抽。</p></div>
       <div class="review-actions">${button('抽 20 题', 'data-action="draw-comprehensive" data-size="20"', 'primary')}${button('抽 30 题', 'data-action="draw-comprehensive" data-size="30"')}</div>
@@ -401,7 +406,7 @@ function go(target, resetMessage=true) {
   view = target;
   if (view === 'home') home();
   else if (view === 'practice') practice();
-  else if (view === 'mock') BankMock.render();
+  else if (view === 'mock' || view === 'spot') BankMock.render();
   else if (view === 'chapters') chapters();
   else if (view === 'chapter') showChapter();
   else if (view === 'quiz') renderQuiz();
